@@ -60,6 +60,7 @@
 - avoid unneccessary cd
 - bash-string over bash-array
 - exit calls should be avoided as possible and only return non-zero code if it cannot be avoided due to exceptional situation (not usual control flow; network absence assumed usual control flow)
+- Network absence is ordinary. Return nonzero when it prevents producing a valid result.
 - Input environment variables that used with the script should be declared in the begining with default values when applicable
 - lets keep shebang minimal: /bin/sh
 - Use [double-]quotes only if neccesary
