@@ -1,36 +1,26 @@
 #!/bin/sh
-# List public forks of the current GitHub repository.
+# Usage: [FORKS_REMOTE=url] forks.sh [url]
+# Precedence: URL argument > FORKS_REMOTE > origin. Print sorted public owner/repo names.
+SCRIPT_DIR=$(dirname "$0")
+remote=${1:-${FORKS_REMOTE:-$(git -C "$SCRIPT_DIR" remote get-url origin)}} || exit 1
 
-SCRIPT_DIR=`dirname "$0"`
-
-# Get remote URL of origin
-remote_url=$(git -C "$SCRIPT_DIR" remote get-url origin 2>/dev/null) || {
-  echo "Error: unable to get origin remote URL" >&2
-  exit 1
-}
-
-# Extract owner and repo from supported URL formats
-if [[ "$remote_url" == https://github.com/*/* ]]; then
-  path=${remote_url#https://github.com/}
-elif [[ "$remote_url" == git@github.com:*/* ]]; then
-  path=${remote_url#git@github.com:}
+if [ "$("$SCRIPT_DIR/hostname.sh" "$remote")" = github.com ]; then
+    if [ "${remote#git@}" != "$remote" ]; then
+        path=${remote#*:}     # git@github.com:owner/repo
+    else
+        path=${remote#*://}   # drop scheme
+        path=${path#*/}      # drop authority
+    fi
+    path=${path%/}
+    path=${path%.git}
 else
-  echo "Error: unsupported remote URL format: $remote_url"
-  exit 1
+    echo "Expected a GitHub remote" >&2
+    exit 1
 fi
-
-owner=$(printf '%s' "$path" | cut -d/ -f1)
-repo=$(printf '%s' "$path" | cut -d/ -f2 | sed 's/\.git$//')
-
-api_url="https://api.github.com/repos/$owner/$repo/forks?per_page=100"
-
-# Fetch forks via GitHub API
-response=$(curl -sSf "$api_url") || {
-  echo "Error: failed to fetch forks from GitHub API"
-  exit 1
-}
-
-# Print fork names
-printf '%s\n' "$response" \
- | sed -n 's/.*"full_name": *"\([^"]*\)".*/\1/p' \
- | sort
+if echo "$path" | grep -Eq '^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$'; then
+    response=$(curl -fsSL "https://api.github.com/repos/$path/forks?per_page=100") || exit 1
+    printf '%s\n' "$response" | sed -n 's/.*"full_name": *"\([^"]*\)".*/\1/p' | sort
+else
+    echo "Expected a GitHub owner and repository" >&2
+    exit 1
+fi
