@@ -1,0 +1,27 @@
+name: Fork pull requests and reminders
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency: fork-reminders
+
+jobs:
+  monitor:
+    if: github.repository == 'ohhmm/openmind' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 script/tests/test_fork_reminders.py
+      - run: ./upstream.sh
+        env:
+          PUBLISH: '1'
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
