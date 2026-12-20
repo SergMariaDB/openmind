@@ -1,0 +1,87 @@
+name: Upstream pull request
+
+on: push
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: upstream-pr-${{ github.ref }}
+
+jobs:
+  upstream:
+    if: >-
+      github.repository_owner != 'ohhmm' && github.event.repository.fork &&
+      github.ref_type == 'branch' && !github.event.deleted
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create or verify the upstream pull request
+        shell: python
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          import json
+          import os
+          import subprocess
+          from urllib.parse import quote
+
+          fork = os.environ["GITHUB_REPOSITORY"]
+          owner = fork.split("/")[0]
+          branch = os.environ["GITHUB_REF_NAME"]
+          sha = os.environ["GITHUB_SHA"]
+          upstream = "ohhmm/openmind"
+
+          def api(path, **fields):
+              args = ["gh", "api", "repos/" + path]
+              if fields:
+                  result = subprocess.run(args + ["--input", "-"], input=json.dumps(fields).encode(), capture_output=True)
+                  if result.returncode:
+                      error = result.stderr.decode().strip().replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                      print(f"::error::POST {path} failed. {error}")
+                      raise SystemExit(result.returncode)
+                  return json.loads(result.stdout)
+              return json.loads(subprocess.check_output(args))
+
+          if not os.environ.get("GH_TOKEN"):
+              raise SystemExit("Missing GITHUB_TOKEN")
+          if api(fork).get("source", {}).get("full_name") != upstream:
+              raise SystemExit("Expected a fork of " + upstream)
+
+          ref = api(f"{fork}/git/ref/heads/{quote(branch)}")
+          if ref["object"]["sha"] != sha:
+              print("A newer push superseded this run")
+              raise SystemExit(0)
+          base = api(upstream + "/commits/main")["sha"]
+          if sha == base:
+              print("Branch matches upstream main")
+              raise SystemExit(0)
+          commit = api(f"{fork}/commits/{sha}")
+          if [p["sha"] for p in commit["parents"]] != [base]:
+              raise SystemExit("Rebase to one commit above upstream main")
+
+          title, _, body = commit["commit"]["message"].partition("\n")
+          pulls = upstream + "/pulls"
+          pages = json.loads(subprocess.check_output([
+              "gh", "api", "--paginate", "--slurp", f"repos/{pulls}?state=open&base=main&per_page=100"
+          ]))
+          opened = [pr for page in pages for pr in page]
+
+          def same_head(pr):
+              head = pr["head"]
+              return head["ref"] == branch and (head["repo"] or {}).get("full_name") == fork
+
+          pr = next((p for p in opened if same_head(p)), None)
+          if not pr:
+              for other in opened:
+                  if other["head"]["sha"] == sha or other["title"] == title:
+                      raise SystemExit("Review possible duplicate " + other["html_url"])
+              pr = api(pulls, head=f"{owner}:{branch}", base="main", title=title, body=body.strip())
+
+          pr = api(f"{pulls}/{pr['number']}")
+          if not (same_head(pr) and pr["head"]["sha"] == sha and pr["state"] == "open"
+                  and pr["base"]["ref"] == "main" and pr["base"]["sha"] == base and pr["commits"] == 1):
+              raise SystemExit("Upstream PR does not match the submitted revision")
+          print(pr["html_url"])
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(pr["html_url"], file=summary)
